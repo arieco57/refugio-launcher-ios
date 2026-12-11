@@ -1,0 +1,144 @@
+/* Movement: only transform and opacity, so it stays smooth on a phone. --i staggers lists. */
+
+/* opening screen */
+.splash { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: radial-gradient(ellipse at 50% 45%, #1b3123 0%, #0c130f 70%); animation: splash-out .4s ease-in 1.3s forwards; }
+.splash-mark { display: flex; width: 104px; height: 104px; align-items: center; justify-content: center; border: 1px solid #4a6c55; border-radius: 28px; background: #203428; color: var(--color-accent); box-shadow: 0 0 48px #94c39955; animation: mark-in .7s cubic-bezier(.2, 1.5, .4, 1) both; }
+.splash-ring { position: absolute; top: 50%; left: 50%; width: 130px; height: 130px; margin: -100px 0 0 -65px; border: 2px solid #94c399; border-radius: 34px; opacity: 0; animation: ring 1s ease-out .3s; }
+.splash-ring.late { animation-delay: .55s; }
+.splash-word { display: flex; gap: .22em; font-size: 26px; font-weight: 800; letter-spacing: .12em; }
+.splash-word span { animation: letter-in .45s cubic-bezier(.2, 1.3, .4, 1) calc(.28s + var(--i) * .055s) both; }
+@keyframes splash-out { to { opacity: 0; transform: scale(1.08); visibility: hidden; } }
+@keyframes mark-in { from { opacity: 0; transform: scale(.3) rotate(-40deg); } }
+@keyframes ring { 0% { opacity: .8; transform: scale(.8); } 100% { opacity: 0; transform: scale(2.2); } }
+@keyframes letter-in { from { opacity: 0; transform: translateY(18px); } }
+
+/* header and screens coming in */
+.launcher-header { animation: drop-in .55s cubic-bezier(.2, .9, .3, 1) 1.35s backwards; }
+.view-enter { animation: rise-in .5s cubic-bezier(.2, .9, .3, 1) calc(var(--delay, 0s) + var(--i, 0) * 60ms) backwards; }
+.stagger > * { animation: pop-in .45s cubic-bezier(.2, 1.25, .35, 1) calc(var(--delay, 0s) + var(--i, 0) * 65ms + .08s) backwards; }
+.stagger > :nth-child(2) { --i: 1; }
+.stagger > :nth-child(3) { --i: 2; }
+.stagger > :nth-child(4) { --i: 3; }
+.stagger > :nth-child(5) { --i: 4; }
+.stagger > :nth-child(6) { --i: 5; }
+.stagger > :nth-child(7) { --i: 6; }
+.stagger > :nth-child(n+8) { --i: 7; }
+.first-load { --delay: 1.35s; }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-100%); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(22px); } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(16px) scale(.86); } }
+
+/* anything you can press gives way, and cards lift when chosen */
+button:not(:disabled), a[href] { transition: transform .16s cubic-bezier(.2, 1.4, .4, 1), background-color .18s, color .18s, border-color .18s, box-shadow .18s; }
+button:not(:disabled):active, a[href]:active { transform: scale(.94); }
+.news-slide:active { transform: scale(.985); }
+.tile { position: relative; overflow: hidden; }
+.tile:hover, .tile:focus-visible { transform: translateY(-3px) scale(1.025); }
+.tile:focus-visible { box-shadow: 0 0 0 2px #c4e7c5, 0 0 22px #94c39990; }
+.tile::after { content: ''; position: absolute; z-index: 3; top: -20%; bottom: -20%; left: 0; width: 38%; background: linear-gradient(90deg, transparent, #ffffff30, transparent); transform: translateX(-180%) skewX(-18deg); pointer-events: none; animation: shine 7s ease-in-out calc(2.5s + var(--i, 0) * .35s) infinite; }
+@keyframes shine { 0% { transform: translateX(-180%) skewX(-18deg); } 14%, 100% { transform: translateX(420%) skewX(-18deg); } }
+
+.ripple { position: fixed; z-index: 80; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; border: 2px solid #c4e7c5; background: #94c39940; pointer-events: none; animation: ripple .55s ease-out forwards; }
+@keyframes ripple { to { transform: scale(6); opacity: 0; } }
+
+nav [aria-current='page'] { animation: tab-in .35s cubic-bezier(.2, 1.6, .4, 1); }
+nav [aria-current='page'] svg { animation: hop .45s ease; }
+@keyframes tab-in { from { transform: scale(.82); } }
+@keyframes hop { 40% { transform: translateY(-5px); } }
+.gear svg { transition: transform .5s cubic-bezier(.2, 1.3, .4, 1); }
+.gear:active svg, .gear:focus-visible svg { transform: rotate(120deg); }
+
+/* the logo breathes */
+.logo-badge { position: relative; }
+.logo-badge::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; box-shadow: 0 0 16px #94c39966; opacity: 0; animation: breathe 4s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 1; } }
+
+/* news: the picture drifts closer, and a bar counts down to the next one */
+.news-slide[aria-hidden='false'] .news-image { animation: ken-burns 8s ease-out both; }
+.quiet-news .news-image { animation: none !important; }
+@keyframes ken-burns { from { transform: scale(1); } to { transform: scale(1.13) translate(-1.5%, -1%); } }
+.countdown { width: 34px; height: 6px; overflow: hidden; border-radius: 99px; background: #2c4233; }
+.countdown span { display: block; height: 100%; background: var(--color-accent); transform-origin: left; }
+.countdown.running span { animation: count 7s linear both; }
+@keyframes count { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* dialogs */
+.launcher-dialog[open] { animation: dialog-in .34s cubic-bezier(.2, 1.2, .35, 1); }
+.launcher-dialog[open]::backdrop { animation: fade-in .25s ease; }
+.launcher-dialog.closing { animation: dialog-out .17s ease-in forwards; }
+.launcher-dialog.closing::backdrop { opacity: 0; transition: opacity .17s; }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(34px) scale(.9); } }
+@keyframes dialog-out { to { opacity: 0; transform: translateY(24px) scale(.94); } }
+@keyframes fade-in { from { opacity: 0; } }
+.shots img { animation: pop-in .5s ease .2s both; }
+.badge-live { animation: live 1.8s ease-in-out infinite; }
+@keyframes live { 50% { box-shadow: 0 0 0 5px #94c39926; } }
+
+/* switches */
+.switch { position: relative; width: 46px; height: 26px; flex: none; border-radius: 99px; background: #34483b; transition: background-color .25s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #edf3ed; transition: transform .3s cubic-bezier(.2, 1.6, .4, 1); }
+[aria-checked='true'] .switch { background: var(--color-accent); }
+[aria-checked='true'] .switch::after { transform: translateX(20px); background: #102217; }
+
+/* downloads */
+.progress-track { position: relative; height: 10px; overflow: hidden; border-radius: 99px; background: #26382c; }
+.progress-fill { position: absolute; inset: 0; background: repeating-linear-gradient(115deg, #94c399 0 10px, #b5dcb8 10px 20px); transform-origin: left; transition: transform .7s ease; }
+.bob { display: inline-flex; animation: bob 1s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(4px); } }
+
+/* Steam sign-in */
+.step { animation: step-in .35s cubic-bezier(.2, 1.1, .35, 1); }
+@keyframes step-in { from { opacity: 0; transform: translateX(28px); } }
+.steam-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.steam-form .span-form { grid-column: 1 / -1; }
+.field { transition: border-color .2s, box-shadow .2s; }
+.field:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px #94c39933; outline: none; }
+.code-field { width: 220px; text-align: center; font-size: 28px; font-weight: 800; letter-spacing: .42em; padding-left: .55em; }
+.steam-qr { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; }
+.qr-frame { position: relative; width: min(210px, 52vh); aspect-ratio: 1; overflow: hidden; border-radius: 10px; background: #fff; padding: 4px; animation: pop-in .5s cubic-bezier(.2, 1.25, .35, 1); }
+.qr-frame svg { width: 100%; height: 100%; }
+.qr-scan { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: #3f9e52; box-shadow: 0 0 14px 5px #5ac96f77; animation: scan 2.6s ease-in-out infinite alternate; }
+@keyframes scan { to { top: calc(100% - 3px); } }
+.steam-steps { list-style: decimal; padding-left: 1.3em; line-height: 1.6; }
+.spinner { width: 46px; height: 46px; border: 4px solid #2c4233; border-top-color: var(--color-accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.phone-pulse { position: relative; display: flex; width: 66px; height: 66px; align-items: center; justify-content: center; border-radius: 50%; background: #1f3427; }
+.phone-pulse::before, .phone-pulse::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--color-accent); border-radius: 50%; animation: ring 1.7s ease-out infinite; }
+.phone-pulse::after { animation-delay: .85s; }
+.phone-pulse span { width: 22px; height: 36px; border: 3px solid var(--color-accent); border-radius: 6px; animation: buzz 1.7s ease-in-out infinite; }
+@keyframes buzz { 0%, 30%, 100% { transform: none; } 6%, 18% { transform: rotate(-12deg); } 12%, 24% { transform: rotate(12deg); } }
+.check { width: 68px; height: 68px; fill: none; stroke: var(--color-accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; animation: pop-in .5s cubic-bezier(.2, 1.5, .4, 1); }
+.check circle { stroke-dasharray: 151; animation: draw .6s ease both; }
+.check path { stroke-dasharray: 40; animation: draw-tick .4s ease .45s both; }
+@keyframes draw { from { stroke-dashoffset: 151; opacity: 0; } 1% { opacity: 1; } }
+@keyframes draw-tick { from { stroke-dashoffset: 40; opacity: 0; } 1% { opacity: 1; } }
+.shake { animation: shake .45s ease; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+
+/* starting a game */
+.launching { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; overflow: hidden; background: #060b08; animation: fade-in .25s ease; }
+.launching img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .45; animation: zoom-away 1.6s ease-out both; }
+.launching-name { position: relative; padding: 0 20px; text-align: center; font-size: clamp(30px, 6vw, 54px); font-weight: 800; letter-spacing: -.04em; animation: mark-title .6s cubic-bezier(.2, 1.4, .4, 1) both; }
+.launching-bar { position: relative; width: 190px; height: 5px; overflow: hidden; border-radius: 99px; background: #ffffff2b; }
+.launching-bar span { position: absolute; inset: 0; background: var(--color-accent); transform-origin: left; animation: count .8s ease-in both; }
+@keyframes zoom-away { from { transform: scale(1); } to { transform: scale(1.3); } }
+@keyframes mark-title { from { opacity: 0; transform: scale(1.5); } }
+
+/* slow dots in the background */
+.particles span { position: absolute; left: var(--x); bottom: -12px; width: var(--size); height: var(--size); border-radius: 50%; background: #94c399; opacity: 0; animation: float var(--time) linear var(--wait) infinite; }
+@keyframes float { 10% { opacity: .35; } 85% { opacity: .2; } 100% { transform: translate3d(40px, -105vh, 0); opacity: 0; } }
+.quiet-frame .particles { display: none; }
+
+/* nothing decorative keeps drawing behind a dialog, or while a download needs the processor */
+.launcher-frame:has(dialog[open]) :is(.particles span, .news-image, .countdown span),
+.launcher-frame:has(dialog[open]) .tile::after,
+.launcher-frame:has(dialog[open]) .logo-badge::after,
+.working :is(.particles span, .news-image),
+.working .logo-badge::after,
+.working .tile::after { animation-play-state: paused !important; }
+.launcher-frame:has(dialog[open]) .ambient-lines::before, .working .ambient-lines::before { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
+  .splash, .particles { display: none; }
+}

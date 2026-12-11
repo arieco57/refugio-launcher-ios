@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+# `lipo -thin <arch> in -output out` (one architecture out of a fat file)
+import struct, sys
+a = sys.argv[1:]
+arch = {'arm64': 0x0100000c, 'armv7': 12}[a[a.index('-thin') + 1]]
+out = a[a.index('-output') + 1]
+src = next(x for i, x in enumerate(a) if not x.startswith('-') and a[i - 1] not in ('-thin', '-output'))
+with open(src, 'rb') as f:
+    magic, n = struct.unpack('>II', f.read(8))
+    assert magic in (0xcafebabe, 0xcafebabf), 'not a fat file'
+    wide = magic == 0xcafebabf
+    for _ in range(n):
+        e = struct.unpack('>iiQQII' if wide else '>iiIII', f.read(32 if wide else 20))
+        if e[0] == arch:
+            f.seek(e[2]); left = e[3]
+            with open(out, 'wb') as o:
+                while left:
+                    b = f.read(min(left, 1 << 20)); o.write(b); left -= len(b)
+            sys.exit(0)
+sys.exit('architecture not in file')

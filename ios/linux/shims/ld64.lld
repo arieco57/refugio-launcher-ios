@@ -1,0 +1,19 @@
+#!/bin/bash
+# lld, marked as built with the same SDK as the app GitHub's Mac made (26.5: iOS changes behaviour by this number),
+# and ad-hoc signed (the installer on the phone signs again)
+D="$(dirname "$(readlink -f "$0")")"; . "$D/env.sh"
+args=(); stack=; out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -platform_version) args+=(-platform_version "$2" "$3" "${IOS_SDK_MARK:-26.5}"); shift 4 ;;
+        -stack_size) stack="$2"; shift 2 ;;      # lld has no -stack_size: written into the file afterwards
+        -o) out="$2"; args+=(-o "$2"); shift 2 ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+# (the SDK brings its own lld: it reads this SDK's library lists, the plain one does not)
+"$BUNDLE/toolset/bin/ld64.lld" "${args[@]}" -adhoc_codesign 2> >(grep -v 'does not support linking for platform' >&2) || exit
+if [ -n "$stack" ]; then
+    python3 "$D/stacksize.py" "$out" "$stack"
+    exec -a llvm-strip "$SWIFTBIN/llvm-objcopy" "$out"      # rewritten, so the signature matches again
+fi

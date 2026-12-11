@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$2" = hw.ncpu ] && exec nproc
+exec /usr/sbin/sysctl "$@"

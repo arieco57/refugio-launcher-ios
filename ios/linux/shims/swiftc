@@ -1,0 +1,5 @@
+#!/bin/bash
+D="$(dirname "$(readlink -f "$0")")"; . "$D/env.sh"
+plugins=(); for p in "$BUNDLE"/OpenAppleMacrosPlugins/*.so; do plugins+=(-load-plugin-library "$p"); done
+exec "$SWIFTBIN/swiftc" -resource-dir "$XCLIB/swift" -Xfrontend -enable-cross-import-overlays "${plugins[@]}" \
+    -Xclang-linker --ld-path="$D/ld64.lld" -Xclang-linker -mlinker-version=1115 -Xclang-linker -resource-dir="$RES" "$@"

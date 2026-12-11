@@ -1,0 +1,6 @@
+#!/bin/bash
+D="$(dirname "$(readlink -f "$0")")"; . "$D/env.sh"
+name="$(basename "$0")"
+extra=(); [ "$name" = clang++ ] && extra=(-stdlib=libc++)
+exec "$SWIFTBIN/$name" -target arm64-apple-ios16.0 -isysroot "$SDK" -resource-dir "$RES" \
+    --ld-path="$D/ld64.lld" -mlinker-version=1115 -Wno-unused-command-line-argument "${extra[@]}" "$@"

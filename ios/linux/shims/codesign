@@ -1,0 +1,3 @@
+#!/bin/sh
+# the linker already signs ad hoc, and the installer on the phone signs everything again
+exit 0
