@@ -15,6 +15,7 @@ enum Diag {
     static func starting(_ game: String, reportsAlive: Bool) {
         diag_log_to(log.path)
         diag_init()
+        shader_log_start(Games.documents.appendingPathComponent("refugio-shader.metal").path)
         step("abriendo \(game), iOS \(ProcessInfo.processInfo.operatingSystemVersionString), \(ProcessInfo.processInfo.physicalMemory >> 20) MB")
         FileManager.default.createFile(atPath: marker.path, contents: nil)
         let thread = Thread { watch(reportsAlive) }
@@ -58,7 +59,7 @@ enum Diag {
                 step("el hilo principal no responde hace \(missed * 5) s")
                 diag_dump_main()
             }
-            // a game that cannot tell (Black Ops): answering after 30 s is enough
+            // a game that cannot tell: answering after 30 s is enough
             if !reportsAlive && !running && ok && rounds >= 6 { alive() }
             if reportsAlive && !running && rounds == 18 {
                 step("a los 90 s el juego todavia no arranco")

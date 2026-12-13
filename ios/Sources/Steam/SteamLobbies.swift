@@ -4,10 +4,15 @@
 // structs. The game takes the answers of create / join / list as call results, so those carry their handle.
 // The Forest (its Android SteamLobbies.java) uses the same, with events without the handle and a few more calls.
 import Foundation
+import UIKit
 
 private enum Callback {
     static let lobbyEnter: Int32 = 504, lobbyDataUpdate: Int32 = 505, lobbyChatUpdate: Int32 = 506, lobbyMatchList: Int32 = 510,
         lobbyCreated: Int32 = 513, joinRequested: Int32 = 333
+}
+
+private enum Rich {
+    static let invite: UInt32 = 7005, upload: UInt32 = 7501, request: UInt32 = 7502, info: UInt32 = 7503
 }
 
 private enum MMS {
@@ -43,8 +48,13 @@ final class SteamLobbies: @unchecked Sendable {
         var name = ""
         var online = false
         var app = 0
+        var state: Int32 = 0       // EPersonaState
         var lobby: UInt64 = 0
+        var avatar = ""            // hash of their picture, as hex
     }
+
+    private var pictures: [(hash: String, width: Int, height: Int, rgba: Data)] = []
+    private var fetching: Set<String> = []
 
     private let lock = NSLock()
     private var cm: SteamCM?
@@ -59,6 +69,9 @@ final class SteamLobbies: @unchecked Sendable {
     private var people: [UInt64: Friend] = [:]
     private var nextCall: Int64 = 1
     private var distance: Int32 = -1
+    private var presence: [UInt64: [String: String]] = [:]    // friends' rich presence (Raft)
+    private var myPresence: [(String, String)] = []
+    private var presenceAsked = Date.distantPast
     private var gameServers: [UInt64: (ip: UInt32, port: UInt32, id: UInt64)] = [:]
 
     private func locked<T>(_ work: () -> T) -> T {
@@ -74,7 +87,7 @@ final class SteamLobbies: @unchecked Sendable {
     func setName(_ name: String) { locked { myName = name } }
 
     func forget() {
-        locked { cm = nil; me = 0; lobbies = [:]; mine = [:]; list = []; events = []; friendIds = []; people = [:]; gameServers = [:] }
+        locked { cm = nil; me = 0; lobbies = [:]; mine = [:]; list = []; events = []; friendIds = []; people = [:]; gameServers = [:]; presence = [:]; myPresence = [] }
     }
 
     // MARK: events for the game
@@ -178,21 +191,38 @@ final class SteamLobbies: @unchecked Sendable {
                     })
                 }
             }
+        case Rich.info:
+            locked {
+                for r in body.messages(1) {
+                    var values: [String: String] = [:]
+                    for (key, node) in BinaryKeyValues.read(r.data(2)).values.first?.children ?? [:] { values[key] = node.text }
+                    presence[r.uint(1)] = values
+                }
+            }
         case EMsg.personaState:
             let hasStatus = body.int(1) & 1 != 0
+            var raft: [UInt64] = []
             locked {
                 for f in body.messages(2) {
                     var p = people[f.uint(1)] ?? Friend()
                     if !f.string(15).isEmpty { p.name = f.string(15) }
+                    let hash = f.data(31)
+                    if hash.contains(where: { $0 != 0 }) {
+                        p.avatar = hash.map { String(format: "%02x", $0) }.joined()
+                    }
                     // partial updates carry no game: only the ones with the status say what someone is doing
                     if hasStatus {
                         p.online = f.int(2) != 0
+                        p.state = Int32(truncatingIfNeeded: f.int(2))
                         p.app = f.int(3) != 0 ? f.int(3) : Int(f.uint(56) & 0xFFFFFF)
                         p.lobby = f.uint(73)
                     }
                     people[f.uint(1)] = p
+                    if hasStatus && app == SteamStore.raftApp && p.app == Int(app) && f.uint(1) != me { raft.append(f.uint(1)) }
+                    else if hasStatus { presence[f.uint(1)] = nil }
                 }
             }
+            askPresence(raft)
         default:
             break
         }
@@ -412,6 +442,47 @@ final class SteamLobbies: @unchecked Sendable {
 
     func name(_ id: UInt64) -> String { locked { people[id]?.name ?? "" } }
 
+    // ISteamFriends' picture handle: 0 none, -1 on its way, otherwise what pictureSize and picturePixels take
+    func avatar(_ id: UInt64) -> Int32 {
+        let (hash, handle): (String, Int32) = locked {
+            let hash = people[id]?.avatar ?? ""
+            if hash.isEmpty { return ("", 0) }
+            if let n = pictures.firstIndex(where: { $0.hash == hash }) { return (hash, Int32(n + 1)) }
+            return (hash, -1)
+        }
+        if handle == -1 { fetchAvatar(hash) }
+        return handle
+    }
+
+    func pictureSize(_ handle: Int) -> [Int32] {
+        locked { handle > 0 && handle <= pictures.count ? [Int32(pictures[handle - 1].width), Int32(pictures[handle - 1].height)] : [0, 0] }
+    }
+
+    func picturePixels(_ handle: Int) -> Data {
+        locked { handle > 0 && handle <= pictures.count ? pictures[handle - 1].rgba : Data() }
+    }
+
+    // Steam's 64 by 64 picture, decoded to RGBA rows from the top
+    private func fetchAvatar(_ hash: String) {
+        guard locked({ fetching.insert(hash).inserted }),
+              let url = URL(string: "https://avatars.steamstatic.com/\(hash)_medium.jpg") else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let self else { return }
+            guard let data, let image = UIImage(data: data)?.cgImage else {
+                _ = self.locked { self.fetching.remove(hash) }
+                return
+            }
+            let width = image.width, height = image.height
+            var rgba = Data(count: width * height * 4)
+            rgba.withUnsafeMutableBytes { bytes in
+                CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                    .draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            self.locked { self.pictures.append((hash, width, height, rgba)) }
+        }.resume()
+    }
+
     // names of the friends who are connected
     func online() -> [String] {
         locked {
@@ -428,6 +499,61 @@ final class SteamLobbies: @unchecked Sendable {
                 return (p.name.isEmpty ? String(id) : p.name, id, p.lobby)
             }.sorted { $0.name < $1.name }
         }
+    }
+
+    // MARK: Raft: it asks ISteamFriends itself, and joins friends by their rich presence (Android RaftFriends.java)
+
+    func friendList() -> [Int64] { locked { friendIds.map { Int64(bitPattern: $0) } } }
+    func state(_ id: UInt64) -> Int32 { locked { people[id]?.state ?? 0 } }
+    func relationship(_ id: UInt64) -> Int32 { locked { friendIds.contains(id) ? 3 : 0 } }
+    func richPresence(_ id: UInt64, _ key: String) -> String { locked { presence[id]?[key] ?? "" } }
+
+    private func askPresence(_ ids: [UInt64]) {
+        let (cm, app) = locked { (self.cm, self.app) }
+        guard let cm, !ids.isEmpty else { return }
+        Task { try? await cm.send(Rich.request, proto { b in for id in ids { b.fixed64(1, id) } }, app: app) }
+    }
+
+    // friends in Raft, as "steamid\tname\tconnect" (connect is empty unless they host a world friends can join);
+    // their presence is asked again every few seconds
+    func joinable() -> [String] {
+        let inGame = playing().map { $0.id }
+        let again: Bool = locked {
+            guard Date().timeIntervalSince(presenceAsked) > 5 else { return false }
+            presenceAsked = Date()
+            return true
+        }
+        if again { askPresence(inGame) }
+        return inGame.map { "\($0)\t\(name($0).replacingOccurrences(of: "\t", with: " "))\t\(richPresence($0, "connect"))" }
+    }
+
+    // an empty value removes the key; an empty key clears everything
+    func setRichPresence(_ key: String, _ value: String) -> Bool {
+        let (cm, app, data) = locked { () -> (SteamCM?, UInt32, Data) in
+            myPresence.removeAll { key.isEmpty || $0.0 == key }
+            if !key.isEmpty && !value.isEmpty { myPresence.append((key, value)) }
+            // Steam's binary key/value format: "RP" { string key = value ... }
+            var kv = Data([0]) + Data("RP".utf8) + Data([0])
+            for (k, v) in myPresence { kv += Data([1]) + Data(k.utf8) + Data([0]) + Data(v.utf8) + Data([0]) }
+            kv += Data([8, 8])
+            return (self.cm, self.app, kv)
+        }
+        guard let cm else { return false }
+        Task { try? await cm.send(Rich.upload, proto { $0.bytes(1, data) }, app: app) }
+        return true
+    }
+
+    func invite(_ friend: UInt64, _ connect: String) -> Bool {
+        let (cm, app, me) = locked { (self.cm, self.app, self.me) }
+        guard let cm else { return false }
+        Task {
+            try? await cm.send(Rich.invite, proto { b in
+                b.fixed64(1, friend)
+                b.fixed64(2, me)
+                b.string(3, connect)
+            }, app: app)
+        }
+        return true
     }
 
     func joinFriend(_ friend: UInt64, _ lobby: UInt64) {

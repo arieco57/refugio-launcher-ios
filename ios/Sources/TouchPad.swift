@@ -99,6 +99,7 @@ final class TouchPad: UIView {
         apply()
         var buttons: Int32 = 0
         var axes: [Float] = [0, 0, 0, 0, 0, 0]
+        var swapped: Float = 0      // a real controller is in this state with its buttons swapped
         for c in view?.controls ?? [] {
             switch c.kind {
             case .stick: axes[0] = Float(c.offset.x); axes[1] = Float(-c.offset.y)
@@ -113,6 +114,7 @@ final class TouchPad: UIView {
         }
         if let pad = GCController.controllers().compactMap({ $0.extendedGamepad }).first {
             let swap = Settings.swapAB
+            swapped = swap ? 1 : 0
             let pairs: [(GCControllerButtonInput?, Int32)] = [
                 (pad.buttonA, swap ? b : a), (pad.buttonB, swap ? a : b), (pad.buttonX, swap ? y : x), (pad.buttonY, swap ? x : y),
                 (pad.leftShoulder, lb), (pad.rightShoulder, rb), (pad.buttonMenu, start), (pad.buttonOptions, back),
@@ -124,7 +126,7 @@ final class TouchPad: UIView {
             for i in 0..<6 where abs(physical[i]) > abs(axes[i]) { axes[i] = physical[i] }
         }
         GameKeys.add(to: &buttons, &axes)
-        return [Float(buttons)] + axes
+        return [Float(buttons)] + axes + [swapped]
     }
 
     private var controls: [Control] = []
@@ -171,7 +173,9 @@ final class TouchPad: UIView {
         laid = bounds.size
         let w = bounds.width, h = bounds.height, u = h / 10
         func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor { UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
-        let act = rgb(232, 104, 82), jump = rgb(148, 195, 153), grab = rgb(110, 170, 230), alt = rgb(236, 196, 90), plain = rgb(222, 233, 224)
+        // every button in the launcher's green
+        let green = rgb(148, 195, 153)
+        let act = green, jump = green, grab = green, alt = green, plain = green
         func at(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: px, y: py) }
         func pill(_ bit: Int32, _ label: String, _ px: CGFloat, _ py: CGFloat, _ wide: CGFloat, _ high: CGFloat) -> Control {
             Control(.button, bit, label, plain, at(px, py), high / 2, wide: wide)
@@ -221,17 +225,19 @@ final class TouchPad: UIView {
                 camera,
             ]
         case .raftMenu:     // a menu is open: it can be touched directly, so the left side (where it is) stays clear
-            let ax = w - u * 2.3, ay = u * 5.6, off = u * 1.15, br = u * 0.62
-            let dx = w - u * 6.4, dy = u * 7.2, ds = u * 0.95
+            let off = u * 1.15, br = u * 0.62, ds = u * 0.95
+            let ax = w - u * 2.3, dx = w - u * 6.8, y0 = u * 6.6      // the two crosses side by side, at one height
             controls = [
-                Control(.button, a, "A", jump, at(ax, ay + off), br),
-                Control(.button, b, "B", act, at(ax + off, ay), br),
-                Control(.button, x, "X", grab, at(ax - off, ay), br),
-                Control(.button, y, "Y", alt, at(ax, ay - off), br),
-                pill(up, "▲", dx, dy - ds, ds, ds),
-                pill(down, "▼", dx, dy + ds, ds, ds),
-                pill(left, "◀", dx - ds, dy, ds, ds),
-                pill(right, "▶", dx + ds, dy, ds, ds),
+                Control(.button, a, "A", jump, at(ax, y0 + off), br),
+                Control(.button, b, "B", act, at(ax + off, y0), br),
+                Control(.button, x, "X", grab, at(ax - off, y0), br),
+                Control(.button, y, "Y", alt, at(ax, y0 - off), br),
+                pill(up, "▲", dx, y0 - ds, ds, ds),
+                pill(down, "▼", dx, y0 + ds, ds, ds),
+                pill(left, "◀", dx - ds, y0, ds, ds),
+                pill(right, "▶", dx + ds, y0, ds, ds),
+                pill(lb, "L1", dx, y0 - u * 3.1, u * 2.4, u * 0.85),       // the game's tabs, over each cross
+                pill(rb, "R1", ax, y0 - u * 3.1, u * 2.4, u * 0.85),
                 pill(start, "MENU", w / 2, u * 0.7, u * 2.2, u * 0.8),
             ]
         case .xbox:

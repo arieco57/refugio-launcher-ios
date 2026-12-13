@@ -92,6 +92,9 @@ function status(project: Project) {
   return ''
 }
 
+// what the game's files take on the phone
+const onPhone = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString('es', { maximumFractionDigits: 1 })} GB` : `${Math.round(bytes / 1e6)} MB`
+
 function ProjectCard({ project, locked, missing, onOpen }: { project: Project; locked: boolean; missing: boolean; onOpen: () => void }) {
   return <button data-nav type="button" onClick={onOpen} className="tile project-card overflow-hidden rounded-xl border border-[#29362e] bg-[#141c17] text-left">
     <div className={`project-art ${locked || missing ? 'locked' : ''}`}>
@@ -103,7 +106,10 @@ function ProjectCard({ project, locked, missing, onOpen }: { project: Project; l
     </div>
     <div className="px-3 py-2">
       <h3 className="truncate text-sm font-bold">{project.name}</h3>
-      <p className="mt-1"><span className="source-label">{project.label}</span></p>
+      <p className="mt-1 flex items-center justify-between gap-2">
+        <span className="source-label">{project.label}</span>
+        {(project.local.size ?? 0) >= 1e6 && <span className="shrink-0 text-xs text-muted">{onPhone(project.local.size!)}</span>}
+      </p>
     </div>
   </button>
 }
@@ -281,6 +287,7 @@ function Settings({ account, steam, quiet, ios, swapAB, onQuiet, onSignIn, onAcc
       </div>
     </section>
     <div className="mt-3 grid gap-2">
+      {ios && <Toggle label="Invertir A/B y X/Y del mando" on={swapAB} onChange={() => native.swapAB(!swapAB)}/>}
       <Toggle label="Sonidos" on={sounds} onChange={() => { setSounds(!sounds); setOn(!sounds); play('on') }}/>
       <Toggle label="Atenuar fondo" on={quiet} onChange={() => { play(quiet ? 'off' : 'on'); onQuiet() }}/>
     </div>

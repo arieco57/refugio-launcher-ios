@@ -230,10 +230,22 @@ final class SteamServers: @unchecked Sendable {
 
     private static func word(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).littleEndian) { Data($0) } }
 
-    private func makeTicket(_ server: String) async throws -> Data {
+    // ISteamUser::GetAuthSessionTicket (Raft signs in to PlayFab, its multiplayer service, with it). The game waits
+    // for it, like for a server's ticket.
+    func sessionTicket() -> Data? { ticket("session", session: true) }
+
+    private static var sequence: UInt32 = 0
+
+    private func makeTicket(_ server: String, session: Bool) async throws -> Data {
         let (cm, app, token) = locked { (self.cm, self.app, tokens.isEmpty ? nil : tokens.removeFirst()) }
         guard let cm, let token else { throw SteamError("sin permisos de conexión") }
-        let part = Self.word(token.count) + token
+        var part = Self.word(token.count) + token
+        if session {        // a session header: size 24, 1, type 2, random, time, count
+            let count: UInt32 = locked { Self.sequence += 1; return Self.sequence }
+            part += Self.word(24) + Self.word(1) + Self.word(2)
+            part += Data((0..<8).map { _ in UInt8.random(in: 0...255) })
+            part += Self.word(Int(UInt32(truncatingIfNeeded: DispatchTime.now().uptimeNanoseconds))) + Self.word(Int(count))
+        }
         let crc = Self.crc32(part)
         locked { registered[server] = (part, crc) }
         let accepted = try await cm.request(Message.authList, authList(), timeout: 10)
@@ -247,13 +259,13 @@ final class SteamServers: @unchecked Sendable {
     }
 
     // what the game sends to the server it is joining. Blocks (a few hundred ms): the game waits for it.
-    func ticket(_ server: String) -> Data? {
+    func ticket(_ server: String, session: Bool = false) -> Data? {
         final class Box: @unchecked Sendable { var value: Data? }
         let box = Box()
         let done = DispatchSemaphore(value: 0)
         Task.detached {
             do {
-                box.value = try await self.makeTicket(server)
+                box.value = try await self.makeTicket(server, session: session)
                 Self.note("permiso para entrar listo (\(box.value?.count ?? 0) bytes)")
             } catch {
                 Self.note("no se pudo pedir el permiso para entrar: \(error)")

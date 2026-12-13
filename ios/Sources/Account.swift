@@ -1,5 +1,4 @@
-// The Refugio account: the Swift side of java/com/refugio/Account.java (same server, same requests as Black Ops'
-// account.cpp). Black Ops runs inside this app, so its account.txt is written straight into Documents.
+// The Refugio account: the Swift side of java/com/refugio/Account.java (same server, same requests).
 // The server's address is in web/account.json (written by build.sh). Never stores the password.
 import Foundation
 
@@ -64,15 +63,7 @@ final class Account {
         }
     }
 
-    // Black Ops reads account.txt; it is written when the account changes, not on every start (its session rotates)
     private func save(_ name: String, _ session: String) {
-        let file = Games.documents.appendingPathComponent("account.txt")
-        if name.isEmpty {
-            try? FileManager.default.removeItem(at: file)
-        } else {
-            let text = "# BO3 Recomp online account (delete this file to sign out / be asked again)\nusername=\(name)\nrefresh=\(session)\n"
-            try? text.write(to: file, atomically: true, encoding: .utf8)
-        }
         saved.set(name, forKey: "account.name")
         error = ""
         step = ""

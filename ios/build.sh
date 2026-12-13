@@ -18,7 +18,7 @@ for c in native/*.c "$ZSTD"/common/*.c "$ZSTD"/decompress/*.c; do
 done
 xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.0 -sdk "$SDK" \
     -parse-as-library -O -swift-version 5 -import-objc-header native/steam_native.h \
-    Sources/*.swift Sources/Steam/*.swift build/obj/*.o -lz -Xlinker -stack_size -Xlinker 0x1000000 -o "$APP/Refugio"   # Black Ops runs on the main thread: 16 MB
+    Sources/*.swift Sources/Steam/*.swift build/obj/*.o -lz -framework Metal -Xlinker -stack_size -Xlinker 0x1000000 -o "$APP/Refugio"   # games run on the main thread: 16 MB
 cp Info.plist "$APP/"
 cp -r ../web/dist/. "$APP/web/"
 # the Refugio account's server (SUPABASE_URL / SUPABASE_KEY: repository secrets, never in git)
@@ -28,7 +28,7 @@ for r in $RESOURCES; do cp -R "$r" "$APP/"; done
 for g in $GAMES; do
     mkdir -p "$APP/Frameworks"; cp -R "$g" "$APP/Frameworks/"
     n="$(basename "$g" .framework)"
-    case "$n" in ForestGame|SFGame|bo3_zm|bo3_mp)
+    case "$n" in ForestGame|SFGame)
         # the function names are a third of the app and only serve to read crash reports: kept aside in build/symbols
         mkdir -p build/symbols
         xcrun nm -n "$APP/Frameworks/$n.framework/$n" | gzip -9 > "build/symbols/$n.sym.gz"

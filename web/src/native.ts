@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 
 // The phone side (com.refugio.LauncherActivity's bridge). In a desktop browser there is none: sample data.
 export type Job = { active: boolean; failed?: boolean; percent: number; status: string }
-// modes: a game that can be started in more than one way (iOS: Black Ops' Zombies / Multiplayer)
-export type Local = { installed: boolean; update?: boolean; compatible?: boolean; reason?: string; version?: string; job?: Job; modes?: { id: string; name: string }[] }
+// modes: a game that can be started in more than one way (on iOS)
+export type Local = { installed: boolean; size?: number; update?: boolean; compatible?: boolean; reason?: string; version?: string; job?: Job; modes?: { id: string; name: string }[] }
 export type Project = {
   id: string
   name: string
@@ -40,7 +40,7 @@ export type SteamInfo = {
   screenshots: string[]
   metacritic?: number
 }
-// the Refugio account (Black Ops III's too). step 'code': a recovery email was sent
+// the Refugio account. step 'code': a recovery email was sent
 export type RefugioAccount = { loggedIn: boolean; name: string; busy: boolean; error: string; step: '' | 'code' }
 export type AccountAction =
   | { action: 'login'; user: string; password: string }
@@ -79,7 +79,6 @@ const sample: State = {
   steam: { loggedIn: false, busy: false, owns: false, status: 'Sin iniciar sesión', name: '', online: [], playing: [], error: '', prompt: '', promptText: '', qr: '' },
   projects: [
     { id: 'stickfight', name: 'Stick Fight: The Game', kind: 'steam', state: 'beta', label: 'Steam', description: 'El juego de Steam en tu teléfono.', steamAppId: 674940, local: { installed: false, compatible: true } },
-    { id: 'bo3-recomp', name: 'Black Ops III', kind: 'apk', state: 'alfa', label: 'Recomp', description: 'Black Ops III recompilado.', version: 'v0.2.0', apkSize: 42918466, local: { installed: true } },
   ],
 }
 

@@ -113,6 +113,14 @@ struct SteamDepot: Sendable {
         }
     }
 
+    // the depot's files and their sizes
+    func files() async throws -> [(path: String, size: UInt64)] {
+        let key = try await key()
+        let id = try await manifestId()
+        let servers = try await servers()
+        return try await manifest(id, key: key, servers: servers).map { ($0.path, $0.size) }
+    }
+
     // want: which files; progress: bytes done and in all
     func download(to folder: URL, want: (String) -> Bool, progress: @Sendable (UInt64, UInt64) async -> Void) async throws {
         let key = try await key()

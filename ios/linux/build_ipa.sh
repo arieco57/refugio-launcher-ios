@@ -1,14 +1,13 @@
 #!/bin/bash
 # The whole Refugio.ipa on Linux, no Mac and no GitHub: the same steps as ../workflow.yml.
-#   build_ipa.sh [step...]     steps: deps sf forest converter bo3 app   (default: all)
+#   build_ipa.sh [step...]     steps: deps sf forest converter raft app   (default: all)
 # Needs: ~/.local/ios-toolchain/swift (Swift for Linux) and `xtool sdk install Xcode.xip` done once;
-#   the sources packed by "StickFight Recomp/ios/prepare.sh" and "Forest Recomp/ios/prepare.sh";
-#   a copy of the private repo with Black Ops' sources in $IOS_BUILD/bo3 (runtime/ ppc/ tools/ CMakeLists.txt).
+#   the sources packed by "StickFight Recomp/ios/prepare.sh" and "Forest Recomp/ios/prepare.sh".
 # Work folder: $IOS_BUILD (~/.cache/ios-build). It holds game code: never publish it.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-LAUNCHER="$ROOT/Refugio Launcher"
+LAUNCHER="${LAUNCHER_DIR:-$ROOT/Refugio Launcher}"
 B="${IOS_BUILD:-$HOME/.cache/ios-build}"
 J="${JOBS:-12}"
 . "$HERE/shims/env.sh"
@@ -17,7 +16,7 @@ export CMAKE_TOOLCHAIN_FILE="$HERE/toolchain.cmake"
 mkdir -p "$B" "$RES/lib"
 ln -sfn "$IOS_TOOLCHAIN/swift/usr/lib/clang/21/include" "$RES/include"
 ln -sfn "$XCLIB/clang/21.0.0/lib/darwin" "$RES/lib/darwin"
-STEPS="${*:-deps sf forest converter bo3 app}"
+STEPS="${*:-deps sf forest converter raft app}"
 step() { echo "== $1 ($(date +%H:%M:%S))"; }
 
 engine() {   # <game folder> <output>: the Unity iOS engine, arm64 only
@@ -59,31 +58,50 @@ converter)
     step "the phone's converter"
     bash "$B/sf/convert/build_ios.sh" "$B/sf/convert" "$B/python-ios/Python.xcframework" "$B/converter"
     ;;
-bo3)
-    step "Black Ops III"
-    cd "$B/bo3"
-    [ -f thirdparty/ffmpeg-ios/lib/libavcodec.a ] || bash "$HERE/ffmpeg.sh" "$B/bo3"
-    mkdir -p thirdparty/ffmpeg-src && cp -R thirdparty/ffmpeg-ios/include/* thirdparty/ffmpeg-src/
-    [ -f .patched ] || { tools/ios_patch_ppc.sh ppc/zm && tools/ios_patch_ppc.sh ppc/mp && touch .patched; }
-    # the Refugio account's server: from the previous build ($B/account.json), never in git
-    acc() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$B/account.json" "$1"; }
-    cmake -S . -B "$B/build-bo3" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBO3_PUBLIC=ON \
-        -DCMAKE_SHARED_LINKER_FLAGS='-Wl,-exported_symbol,_refugio_*' -DBO3_BUILD_NUMBER="${BUILD_NUMBER:-100}" \
-        -DBO3_DEFAULT_SUPABASE_URL="$(acc url)" -DBO3_DEFAULT_SUPABASE_KEY="$(acc key)"
-    cmake --build "$B/build-bo3" --target bo3_zm bo3_mp -- -j"$J"
-    cd "$ROOT"
+raft)
+    step "Raft (after the converter step, which starts its folders over)"
+    R="$ROOT/Raft Recomp"
+    # the game's code must be there: "Raft Recomp/ios/prepare.sh" makes it
+    RAFT_FRAMEWORK=1 python3 "$R/ios/engine/build.py" | grep -v '^compiled'
+    # its shader translator, one more module for the converter's Python
+    X="$B/python-ios/Python.xcframework/ios-arm64"; M=_raft_dxbc2glsl; FW="$B/converter/Frameworks/$M.framework"; mkdir -p "$FW"
+    H="$B/sf/convert/hlslcc"
+    xcrun --sdk iphoneos clang++ -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -O2 -std=c++14 \
+        -stdlib=libc++ -fvisibility=hidden -ffile-prefix-map="$R=." -ffile-prefix-map="$B=." -I"$X/Python.framework/Headers" \
+        -I"$H" -I"$H/include" -I"$H/src" -I"$H/src/internal_includes" -I"$H/src/cbstring" -I"$R/tools" \
+        "$R/ios/convert/raft_dxbc2glsl_module.cpp" "$B/converter/obj/hlslcc/libhlslcc.a" -dynamiclib \
+        -install_name @rpath/$M.framework/$M -F"$X" -framework Python -o "$FW/$M"
+    cp "$B/converter/Frameworks/SFConvert.framework/Info.plist" "$FW/Info.plist"
+    plutil -replace CFBundleExecutable -string $M "$FW/Info.plist"
+    plutil -replace CFBundleIdentifier -string com.refugio.raft-dxbc2glsl "$FW/Info.plist"
+    L=python/lib/python3.14/lib-dynload
+    echo "Frameworks/$M.framework/$M" > "$B/converter/root/$L/$M.fwork"
+    echo "$L/$M.fwork" > "$FW/$M.origin"
+    # the converter's scripts, and what belongs to the code inside the app
+    cp "$ROOT/StickFight Recomp/ios/convert/sf_ios.py" "$B/converter/root/sfconvert/scripts/"
+    C="$B/raftconvert"; rm -rf "$C"; mkdir -p "$C"
+    for f in android_convert compact_ress convert_shaders convert_shaders_metal dxbc fast glsl_patches hlslcc_fast \
+             phone_pack set_platform shrink_textures uparams ushader patch_buildsettings; do cp "$R/tools/$f.py" "$C/"; done
+    cp "$R/ios/cubemaps.py" "$R/ios/convert/raft_ios.py" "$C/"
+    cp "$ROOT/SonsOfTheForest Recomp/tools/compute_metal.py" "$ROOT/Forest Recomp/tools/fast_unitypy.py" "$C/"
+    cp "$ROOT/Forest Recomp/tools/shrink_textures.py" "$C/forest_textures.py"
+    cp -R "$R/ios/build/metadata" "$C/il2cpp"
+    cp "$R/unity/ios-dl/ios/Editor/Data/PlaybackEngines/iOSSupport/Trampoline/Data/unity default resources" "$C/"
     ;;
 app)
     step "the launcher around the games"
+    # a converter older than the game's code ships data that does not match it: the game crashes as it opens
+    cmp -s "$B/sf/convert/res/il2cpp/Metadata/global-metadata.dat" "$B/converter/root/sfconvert/il2cpp/Metadata/global-metadata.dat" \
+        || { echo "the converter is older than Stick Fight: run the converter step too"; exit 1; }
     rm -rf "${B:?}/refugio"; mkdir -p "$B/refugio/web"
     cp -R "$LAUNCHER/ios" "$LAUNCHER/res" "$B/refugio/"
     cp -R "$LAUNCHER/web/dist" "$B/refugio/web/"
     rm -f "$B/refugio/web/dist/account.json"
-    # public build: no Refugio account server (SUPABASE_URL empty), no Black Ops III
+    # public build: no Refugio account server (SUPABASE_URL empty)
     export SUPABASE_URL="" SUPABASE_KEY=""
     rm -rf "${B:?}/forestmeta"; cp -R "$B/forest/metadata" "$B/forestmeta"
-    GAMES="$B/build-sf/SFGame.framework $B/build-forest/ForestGame.framework $B/build-forest/ForestFMOD.framework $(echo "$B"/converter/Frameworks/*.framework)" \
-    RESOURCES="$B/bo3/thirdparty/ios-fonts/font.ttf $B/bo3/thirdparty/ios-fonts/font-bold.ttf $B/converter/root/python $B/converter/root/sfconvert $B/forestmeta $B/forest/forestconvert" \
+    GAMES="$(echo "$HOME"/.cache/raft-ios/framework/Frameworks/*.framework) $B/build-sf/SFGame.framework $B/build-forest/ForestGame.framework $B/build-forest/ForestFMOD.framework $(echo "$B"/converter/Frameworks/*.framework)" \
+    RESOURCES="$B/converter/root/python $B/converter/root/sfconvert $B/forestmeta $B/forest/forestconvert $B/raftconvert" \
     ZSTD="$B/zstd-1.5.7/lib" bash "$B/refugio/ios/build.sh"
     ls -la "$B/refugio/ios/build/Refugio.ipa"
     ;;

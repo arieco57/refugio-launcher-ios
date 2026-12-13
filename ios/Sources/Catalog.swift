@@ -5,6 +5,10 @@ import Foundation
 
 private let owner = "arieco57"
 private let stickFightId = 674940
+// built into the app or not offered: GitHub's copy of them is not listed (and not asked about)
+private let notFromGitHub: Set<String> = ["theforest", "raft", "raft-recomp", "bo3-recomp"]
+
+private struct Refused: Error { let status: Int }
 
 @MainActor
 final class Catalog {
@@ -23,8 +27,9 @@ final class Catalog {
 
     func state() -> [String: Any] {
         // The Forest is not on GitHub: it shows when this build of the app carries it
-        var listed = projects.filter { $0["id"] as? String != "theforest" }
+        var listed = projects.filter { !notFromGitHub.contains($0["id"] as? String ?? "") }
         if !Games.modes("theforest").isEmpty { listed.append(Self.theForest) }
+        if !Games.modes("raft").isEmpty { listed.append(Self.raft) }
         let shown = listed.map { project -> [String: Any] in
             var p = project
             let id = p["id"] as? String ?? ""
@@ -33,6 +38,7 @@ final class Catalog {
             if SteamStore.shared.licensesChecked {
                 if id == "stickfight" { p["owned"] = SteamStore.shared.owns }
                 if id == "theforest" { p["owned"] = SteamStore.shared.ownsForest }
+                if id == "raft" { p["owned"] = SteamStore.shared.ownsRaft }
             }
             p["local"] = local
             return p
@@ -51,8 +57,14 @@ final class Catalog {
                 saved.set(Self.encode(projects), forKey: "projects")
                 lastFetch = Date()
                 error = ""
+            } catch let refused as Refused where refused.status == 403 || refused.status == 429 {
+                // GitHub's hourly limit for the whole connection: nothing is lost, the games are in the app
+                lastFetch = Date()
+                error = ""
+            } catch let refused as Refused {
+                self.error = "GitHub contestó con un error (\(refused.status)). Los juegos funcionan igual."
             } catch {
-                self.error = "Sin conexión con GitHub: se muestra lo último guardado."
+                self.error = "No se pudo leer la lista de GitHub: \(error.localizedDescription) Los juegos funcionan igual."
             }
             loading = false
             onChange()
@@ -64,6 +76,13 @@ final class Catalog {
         ["id": "stickfight", "name": "Stick Fight: The Game", "kind": "steam", "label": "Steam", "state": "beta", "steamAppId": stickFightId,
          "description": "El juego original de Steam en tu teléfono.",
          "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/\(stickFightId)/header.jpg"]
+    }
+
+    private static var raft: [String: Any] {
+        ["id": "raft", "name": "Raft", "kind": "steam", "label": "Steam", "state": "alfa", "steamAppId": 648800,
+         "description": "El juego original de Steam en tu teléfono.",
+         "downloadNote": "son unos 7,5 GB de descarga y 1,6 GB instalado (dejá 5 GB libres).",
+         "art": "https://shared.steamstatic.com/store_item_assets/steam/apps/648800/header.jpg"]
     }
 
     private static var theForest: [String: Any] {
@@ -79,7 +98,7 @@ final class Catalog {
         var found = [Self.stickFight]
         for repo in repos {
             guard let name = repo["name"] as? String, !(repo["private"] as? Bool ?? false), !(repo["fork"] as? Bool ?? false),
-                  !(repo["archived"] as? Bool ?? false), !name.lowercased().contains("launcher") else { continue }
+                  !(repo["archived"] as? Bool ?? false), !name.lowercased().contains("launcher"), !notFromGitHub.contains(name) else { continue }
             if let project = try await project(repo, name) { found.append(project) }
         }
         return found
@@ -107,7 +126,6 @@ final class Catalog {
         var state = words.contains("jugable") ? "jugable" : words.contains("muy beta") || words.contains("alfa") || words.contains("alpha") ? "alfa"
             : words.contains("beta") ? "beta" : "alfa"
         var appId = 0
-        if id == "bo3-recomp" { name = "Black Ops III"; state = "alfa"; label = "Recomp" }
         appId = own["steamAppId"] as? Int ?? appId
 
         var p: [String: Any] = ["id": id, "kind": "apk",
@@ -142,7 +160,9 @@ final class Catalog {
         var request = URLRequest(url: URL(string: address)!, timeoutInterval: 20)
         request.setValue("RefugioLauncher", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 4 << 20 else { throw URLError(.badServerResponse) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Refused(status: status) }
+        guard data.count < 4 << 20 else { throw URLError(.badServerResponse) }
         return data
     }
 

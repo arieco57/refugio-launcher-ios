@@ -19,7 +19,12 @@ enum Games {
         "stickfight": Game(modes: [GameMode(id: "play", name: "Jugar", framework: "SFGame")], data: "stickfight/Data/globalgamemanagers"),
         // built from ios/prepare.sh of Forest Recomp; its files are copied in with the Files app
         "theforest": Game(modes: [GameMode(id: "play", name: "Jugar", framework: "ForestGame")], data: "theforest/Data/globalgamemanagers"),
+        // built by "Raft Recomp/ios/engine/build.py" (RAFT_FRAMEWORK=1)
+        "raft": Game(modes: [GameMode(id: "play", name: "Jugar", framework: "RaftGame")], data: "raft/Data/globalgamemanagers"),
     ]
+
+    // the games whose files come from Steam and are converted on the phone
+    static let fromSteam: Set<String> = ["stickfight", "theforest", "raft"]
 
     static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
@@ -35,7 +40,7 @@ enum Games {
         guard let game = all[id], !modes(id).isEmpty else { return false }
         // the Unity games draw with Metal: files converted by an older app (for OpenGL) do not count, they are
         // downloaded and converted again
-        if id == "stickfight" || id == "theforest",
+        if fromSteam.contains(id),
            !FileManager.default.fileExists(atPath: documents.appendingPathComponent("\(id)/Data/metal").path) { return false }
         return FileManager.default.fileExists(atPath: documents.appendingPathComponent(game.data).path)
     }
@@ -43,8 +48,37 @@ enum Games {
     // what the page shows for this project
     static func state(_ id: String) -> [String: Any] {
         let available = modes(id)
-        return ["installed": installed(id), "compatible": !available.isEmpty,
+        return ["installed": installed(id), "size": size(id), "compatible": !available.isEmpty,
                 "modes": available.map { ["id": $0.id, "name": $0.name] }]
+    }
+
+    // What a game's files take on the phone, in bytes.  Counted apart (thousands of files) and at most every 20 s: the
+    // page gets the last count.
+    private static var sizes: [String: (bytes: Int64, at: Date)] = [:]
+    private static let sizesLock = NSLock()
+
+    static func size(_ id: String) -> Int64 {
+        guard let game = all[id], let folder = game.data.split(separator: "/").first else { return 0 }
+        sizesLock.lock()
+        defer { sizesLock.unlock() }
+        let known = sizes[id]
+        if known == nil || Date().timeIntervalSince(known!.at) > 20 {
+            sizes[id] = (known?.bytes ?? 0, Date())
+            let root = documents.appendingPathComponent(String(folder))
+            DispatchQueue.global(qos: .utility).async {
+                let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey]
+                var bytes: Int64 = 0
+                if let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) {
+                    for case let file as URL in files {
+                        bytes += Int64((try? file.resourceValues(forKeys: Set(keys)))?.totalFileAllocatedSize ?? 0)
+                    }
+                }
+                sizesLock.lock()
+                sizes[id] = (bytes, Date())
+                sizesLock.unlock()
+            }
+        }
+        return known?.bytes ?? 0
     }
 
     // Stick Fight's code comes with the app and part of its data is made from it: after updating the app the
@@ -52,6 +86,9 @@ enum Games {
     static func refreshStickFight() { refresh("sfconvert/il2cpp", "stickfight/Data/Managed") }
 
     static func refreshForest() { refresh("forestmeta", "theforest/Data/Managed") }
+
+    // Raft reads its code's data from its files: it has to match the code in this app, or it crashes loading a world
+    static func refreshRaft() { refresh("raftconvert/il2cpp", "raft/Data/Managed") }
 
     private static func refresh(_ resource: String, _ installed: String) {
         let from = Bundle.main.bundleURL.appendingPathComponent(resource)
@@ -83,16 +120,16 @@ enum Games {
     static func uninstall(_ id: String) {
         // the game's files only: saves and settings stay
         guard let game = all[id] else { return }
-        let files = id == "stickfight" || id == "theforest" ? id : game.data
+        let files = fromSteam.contains(id) ? id : game.data
         try? FileManager.default.removeItem(at: documents.appendingPathComponent(files))
     }
 }
 
 // The launcher's settings that are a game's: kept in that game's own file, so its options screen agrees.
 enum Settings {
-    private static var ini: URL { Games.documents.appendingPathComponent("bo3recomp.ini") }
+    private static var ini: URL { Games.documents.appendingPathComponent("refugio.ini") }
 
-    // Black Ops: [input] swap_face_buttons (A/B and X/Y), on by default on iOS
+    // [input] swap_face_buttons: A/B and X/Y of a controller swapped, on by default on iOS
     static var swapAB: Bool {
         get {
             let lines = ((try? String(contentsOf: ini, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline)
@@ -126,9 +163,10 @@ final class GameRunner: NSObject {
     func start(_ mode: GameMode) -> String? {
         guard let frameworks = Bundle.main.privateFrameworksURL else { return "No encuentro los juegos dentro de la app." }
         let path = frameworks.appendingPathComponent("\(mode.framework).framework/\(mode.framework)").path
-        Diag.starting(mode.framework, reportsAlive: mode.framework == "SFGame" || mode.framework == "ForestGame")
+        Diag.starting(mode.framework, reportsAlive: ["SFGame", "ForestGame", "RaftGame"].contains(mode.framework))
         StickFight.forest = mode.framework == "ForestGame"
-        if StickFight.forest { TouchPad.use(.xbox) }        // it opens on a menu
+        StickFight.raft = mode.framework == "RaftGame"
+        if StickFight.forest || StickFight.raft { TouchPad.use(StickFight.raft ? .raftMenu : .xbox) }     // they open on a menu
         Diag.step("cargando el codigo del juego")
         guard let library = dlopen(path, RTLD_NOW | RTLD_LOCAL) else { return String(cString: dlerror()) }
         guard let symbol = dlsym(library, "refugio_run") else { return "Este juego es de una versión que no se puede abrir desde el launcher." }
@@ -137,11 +175,6 @@ final class GameRunner: NSObject {
         // a game that talks to the launcher while it runs (Stick Fight)
         if let setter = dlsym(library, "refugio_set_bridge") {
             unsafeBitCast(setter, to: (@convention(c) (StickFight.Handler) -> Void).self)(StickFight.handler)
-        }
-        // Black Ops has a launcher screen of its own: go straight into the game, without asking for an account
-        // (it is signed in here)
-        for flag in ["mode_autoplay", "from_launcher"] {
-            FileManager.default.createFile(atPath: Games.documents.appendingPathComponent(flag).path, contents: nil)
         }
         // from the run loop, not from a dispatch block: the game keeps the main thread, and while it pumps events the
         // main queue has to keep working

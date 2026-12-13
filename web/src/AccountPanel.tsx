@@ -8,7 +8,7 @@ const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } 
 
 export type AccountMode = 'login' | 'register' | 'recover'
 
-// The Refugio account (the one Black Ops III already used): sign in, create it, or get a new password by email
+// The Refugio account: sign in, create it, or get a new password by email
 export default function AccountPanel({ account, start, onDone }: { account: RefugioAccount; start: AccountMode; onDone: () => void }) {
   const [mode, setMode] = useState<AccountMode>(start)
   const [user, setUser] = useState('')
@@ -23,7 +23,7 @@ export default function AccountPanel({ account, start, onDone }: { account: Refu
   if (account.loggedIn) return <div className="step grid justify-items-center gap-3 py-3 text-center">
     <svg className="check" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 15-17"/></svg>
     <p className="text-lg font-bold">¡Hola, {account.name}!</p>
-    <p className="text-sm text-muted">Es tu cuenta en Refugio y en Black Ops III.</p>
+    <p className="text-sm text-muted">Es tu cuenta en Refugio.</p>
     <button data-nav data-initial type="button" className={primary} onClick={onDone}>Continuar</button>
   </div>
 
@@ -90,6 +90,6 @@ export default function AccountPanel({ account, start, onDone }: { account: Refu
       <button data-nav type="button" className={secondary} onClick={() => change('register')}>Crear cuenta</button>
       <button data-nav type="button" className="min-h-11 px-2 text-sm font-semibold text-accent" onClick={() => change('recover')}>Olvidé mi contraseña</button>
     </div>
-    <p className="span-form text-xs text-muted">Si ya tenías cuenta de Black Ops III, es la misma.</p>
+    <p className="span-form text-xs text-muted">Si ya tenías cuenta, es la misma.</p>
   </form>
 }

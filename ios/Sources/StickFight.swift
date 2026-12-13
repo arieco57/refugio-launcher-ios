@@ -69,6 +69,7 @@ enum StickFight {
 
     // The Forest talks to the launcher the same way (Forest Recomp/ios/Bridge.cs)
     nonisolated(unsafe) static var forest = false
+    nonisolated(unsafe) static var raft = false
 
     static let handler: Handler = { cls, method, args, length, resultLength in
         guard let cls, let method else { return nil }
@@ -82,9 +83,9 @@ enum StickFight {
 
     static func call(_ cls: String, _ method: String, _ a: [SFValue]) -> SFValue {
         switch (cls, method) {
-        case ("VirtualPad", "configure"):       // The Forest: its own buttons?, is a menu open?, fade?
+        case ("VirtualPad", "configure"):       // The Forest and Raft: its own buttons?, is a menu open?, fade?
             guard a.count >= 3 else { return .none }
-            TouchPad.use(a[0].asBool && !a[1].asBool ? .forest : .xbox)
+            TouchPad.use(raft ? (a[1].asBool ? .raftMenu : a[0].asBool ? .raft : .xbox) : a[0].asBool && !a[1].asBool ? .forest : .xbox)
             TouchPad.autoHide(a[2].asBool)
             return .none
         case ("VirtualPad", "state"):
@@ -128,9 +129,11 @@ enum StickFight {
             case "store": return .bool(stats.store())
             default: return .none
             }
+        case ("RaftFriends", _): return friends(method, a)
         case ("SteamP2P", _): return peers(method, a)
         case ("SteamLobbies", _): return lobbies(method, a)
         case ("SteamServers", _): return servers(method, a)
+        case ("SteamVoice", _): return voice(method, a)
         default: return .none
         }
     }
@@ -144,6 +147,42 @@ enum StickFight {
         case "get:servers": return .strings(s.servers)
         case "ticket": return s.ticket(text).map { SFValue.bytes($0) } ?? .none
         case "cancelTicket": s.cancelTicket(text); return .none
+        default: return .none
+        }
+    }
+
+    // The Forest's ISteamUser voice
+    private static func voice(_ method: String, _ a: [SFValue]) -> SFValue {
+        let v = SteamVoice.shared
+        let first = a.first ?? .none, second = a.count > 1 ? a[1] : .none
+        switch method {
+        case "start": v.start(); return .none
+        case "stop": v.stop(); return .none
+        case "take": return .bytes(v.take(user: UInt64(bitPattern: first.asLong), room: Int(second.asInt)) ?? Data())
+        case "decode": return v.decode(first.asData, wanted: Int(second.asInt)).map { SFValue.bytes($0) } ?? .none
+        default: return .none
+        }
+    }
+
+    // Raft's ISteamFriends and auth ticket
+    private static func friends(_ method: String, _ a: [SFValue]) -> SFValue {
+        let l = SteamLobbies.shared
+        let first = a.first ?? .none, second = a.count > 1 ? a[1] : .none
+        let id = UInt64(bitPattern: first.asLong)
+        switch method {
+        case "list": return .longs(l.friendList())
+        case "name": return .string(l.name(id))
+        case "avatar": return .int(l.avatar(id))
+        case "imageSize": return .ints(l.pictureSize(Int(first.asInt)))
+        case "image": return .bytes(l.picturePixels(Int(first.asInt)))
+        case "state": return .int(l.state(id))
+        case "relationship": return .int(l.relationship(id))
+        case "richPresence": return .string(l.richPresence(id, second.asString))
+        case "setRichPresence": return .bool(l.setRichPresence(first.asString, second.asString))
+        case "clearRichPresence": _ = l.setRichPresence("", ""); return .none
+        case "invite": return .bool(l.invite(id, second.asString))
+        case "joinable": return .strings(l.joinable())
+        case "ticket": return .bytes(SteamServers.shared.sessionTicket() ?? Data())
         default: return .none
         }
     }
@@ -204,6 +243,9 @@ enum StickFight {
         case "numMembers": return .int(l.numMembers(id))
         case "member": return long(l.member(id, second.asInt))
         case "name": return .string(l.name(id))
+        case "avatar": return .int(l.avatar(id))
+        case "imageSize": return .ints(l.pictureSize(Int(first.asInt)))
+        case "image": return .bytes(l.picturePixels(Int(first.asInt)))
         case "online": return .strings(l.online())
         case "friends": return .strings(l.playing().map { "\($0.name.replacingOccurrences(of: "|", with: "/"))|\($0.id)|\($0.lobby)" })
         case "joinFriend": l.joinFriend(id, UInt64(bitPattern: second.asLong)); return .none
@@ -230,6 +272,11 @@ enum StickFight {
             let store = SteamStore.shared
             switch method {
             case "get:loggedIn": return .bool(store.loggedIn)
+            case "get:inLauncher": return .bool(true)       // the account is the launcher's: no sign-in in the game
+            // Raft's saves are in a folder named after the account, so it must be known before Steam answers
+            case "knownSteamId": return .long(Int64(bitPattern: store.knownSteamId))
+            case "get:OFFLINE_ID": return .long(76561197960287930)
+            case "logout": return .none
             case "get:status": return .string(store.status)
             case "get:steamId": return .long(Int64(bitPattern: store.steamId))
             case "get:personaName": return .string(store.name)

@@ -67,13 +67,14 @@ final class LauncherController: UIViewController, WKScriptMessageHandler, WKNavi
         guard !playing, let id = parts.first else { return }
         let modes = Games.modes(id)
         guard let mode = modes.first(where: { parts.count > 1 && $0.id == parts[1] }) ?? modes.first else { return }
-        // Stick Fight does not ask for its files itself (Black Ops does): they come from Steam
-        if (id == "stickfight" || id == "theforest") && !Games.installed(id) { return }
+        // Stick Fight does not ask for its files itself: they come from Steam
+        if Games.fromSteam.contains(id) && !Games.installed(id) { return }
         if id == "theforest" { Games.refreshForest() }
+        if id == "raft" { Games.refreshRaft() }
         playing = true
         tv?.stop()
         if id == "stickfight" { Games.refreshStickFight() }
-        if id == "stickfight" || id == "theforest" { SteamStore.shared.gameStarted(id) }
+        if Games.fromSteam.contains(id) { SteamStore.shared.gameStarted(id) }
         if let problem = runner.start(mode) {
             playing = false
             alert("No se pudo abrir", problem)
@@ -176,13 +177,12 @@ final class LauncherController: UIViewController, WKScriptMessageHandler, WKNavi
             catalog.refresh(force: true)
         case "open":
             if let url = URL(string: argument), url.scheme == "https" { UIApplication.shared.open(url) }
-        // installing Black Ops is the game's own first screen: it asks for the files of the player's copy
-        case "install" where argument == "stickfight" || argument == "theforest":
+        case "install" where Games.fromSteam.contains(argument):
             SteamStore.shared.install(argument)
         case "play", "install":
             play(argument)
         case "uninstall":
-            if argument == "stickfight" || argument == "theforest" { SteamStore.shared.removeDownload(argument) }
+            if Games.fromSteam.contains(argument) { SteamStore.shared.removeDownload(argument) }
             Games.uninstall(argument)
             push()
         case "steamLogin":

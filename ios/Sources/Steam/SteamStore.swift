@@ -15,6 +15,7 @@ private let stickFightDepot: UInt32 = 674945     // the Windows 64-bit depot
 final class SteamStore {
     static let shared = SteamStore()
     nonisolated static let forestApp: UInt32 = 242760
+    nonisolated static let raftApp: UInt32 = 648800
 
     struct Job {
         var active = false
@@ -29,6 +30,8 @@ final class SteamStore {
     private(set) var loggedIn = false
     private(set) var owns = false
     private(set) var ownsForest = false      // the game asks (Forest Recomp)
+    private(set) var ownsRaft = false
+    private var downloadPart = ""    // which of the download rounds
     private(set) var licensesChecked = false // owns / ownsForest are Steam's answer, not just "not asked yet"
     private(set) var steamId: UInt64 = 0
     private(set) var name = ""
@@ -39,7 +42,9 @@ final class SteamStore {
     private var playing = false
     // the game that is running (or Stick Fight): the one lobbies, stats and connections are about
     private var gameApp = stickFightApp
-    private var ownsGame: Bool { gameApp == Self.forestApp ? ownsForest : owns }
+    private var ownsGame: Bool { gameApp == Self.forestApp ? ownsForest : gameApp == Self.raftApp ? ownsRaft : owns }
+
+    private static func appId(_ game: String) -> UInt32 { game == "theforest" ? forestApp : game == "raft" ? raftApp : stickFightApp }
     private var error = ""
     private var prompt = ""
     private var promptText = ""
@@ -49,6 +54,8 @@ final class SteamStore {
     private var codeWanted: CheckedContinuation<String, Error>?
     private var generation = 0       // a cancelled or replaced attempt must not touch the screen anymore
     private let saved = UserDefaults.standard
+
+    var knownSteamId: UInt64 { steamId != 0 ? steamId : saved.string(forKey: "steam.id").flatMap { UInt64($0) } ?? 0 }
 
     func state() -> [String: Any] {
         return ["loggedIn": loggedIn, "busy": busy, "owns": owns, "status": status, "name": name,
@@ -98,10 +105,12 @@ final class SteamStore {
     }
 
     func logout() {
+        try? FileManager.default.removeItem(at: Self.cloudFolder.appendingPathComponent("user"))
         download?.cancel()
         drop()
         saved.removeObject(forKey: "steam.account")
         saved.removeObject(forKey: "steam.token")
+        saved.removeObject(forKey: "steam.id")
         name = ""
         status = "Sin iniciar sesión"
         onChange()
@@ -110,7 +119,7 @@ final class SteamStore {
     // the game is starting: like the Steam client, tell Steam (friends see it)
     func gameStarted(_ game: String) {
         playing = true
-        gameApp = game == "theforest" ? Self.forestApp : stickFightApp
+        gameApp = Self.appId(game)
         guard let cm, loggedIn else { return }      // the logon, when it ends, uses gameApp
         SteamStats.shared.forget()
         connectOnline(cm)
@@ -119,7 +128,20 @@ final class SteamStore {
 
     private func startGame(_ cm: SteamCM) async {
         try? await SteamStats.shared.load(cm, app: gameApp, steamId: steamId)
+        if gameApp == Self.forestApp { await cloudSaves(cm) }
         if playing { await tellPlaying(cm) }
+    }
+
+    private static var cloudFolder: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("theforest/steamcloud")
+    }
+
+    // The Forest's saves from the PC, before its title screen asks for them
+    private func cloudSaves(_ cm: SteamCM) async {
+        do {
+            let fetched = try await SteamCloud.download(cm, app: gameApp, user: steamId, into: Self.cloudFolder)
+            NSLog("Steam Cloud: %d partidas nuevas", fetched)
+        } catch { NSLog("Steam Cloud: %@", String(describing: error)) }
     }
 
     private func tellPlaying(_ cm: SteamCM) async {
@@ -146,6 +168,7 @@ final class SteamStore {
         loggedIn = false
         owns = false
         ownsForest = false
+        ownsRaft = false
         licensesChecked = false
         busy = false
         steamId = 0
@@ -176,6 +199,7 @@ final class SteamStore {
                     do {
                         if !(await cm.connected) { try await cm.connect() }
                         steamId = try await cm.logOn(account: session.account, token: session.token)
+                        saved.set(String(steamId), forKey: "steam.id")
                         break
                     } catch {
                         try check(mine)
@@ -202,6 +226,7 @@ final class SteamStore {
                 describe()
                 onChange()
                 ownsForest = (try? await SteamDepot(cm: cm, app: Self.forestApp, depot: 242761).owned()) ?? false
+                ownsRaft = (try? await SteamDepot(cm: cm, app: Self.raftApp, depot: 648801).owned()) ?? false
                 try check(mine)
                 licensesChecked = true
                 onChange()
@@ -346,6 +371,52 @@ final class SteamStore {
         path.hasPrefix("TheForest_Data/") && !["Plugins/", "Mono/", "Managed/"].contains { path.hasPrefix("TheForest_Data/" + $0) }
     }
 
+    // Raft: the same
+    nonisolated static func wantedRaft(_ path: String) -> Bool {
+        path.hasPrefix("Raft_Data/") && !["Plugins/", "Mono/", "Managed/"].contains { path.hasPrefix("Raft_Data/" + $0) }
+    }
+
+    // Raft is 7.5 GB of download for 1.6 GB of game: the big files (each with its .resS) are downloaded, converted
+    // and deleted one at a time, so the phone never holds much more than the biggest of them
+    private func installInParts(_ depot: SteamDepot, _ game: String, _ dataName: String,
+                                _ wanted: (String) -> Bool) async throws {
+        let folder = Self.downloadFolder(game)
+        let data = folder.appendingPathComponent(dataName)
+        let output = Games.documents.appendingPathComponent("\(game)/Data")
+        let manager = FileManager.default
+        try manager.createDirectory(at: data, withIntermediateDirectories: true)
+        try manager.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let all = try await depot.files().filter { wanted($0.path) }
+        // what an earlier try already converted (and deleted) is not downloaded again
+        let converted = Set((try? String(contentsOfFile: output.path + ".done", encoding: .utf8))?
+            .split(separator: "\n").map { dataName + "/" + $0 } ?? [])
+        func base(_ path: String) -> String { path.hasSuffix(".resS") ? String(path.dropLast(5)) : path }
+        let big = Set(all.filter { $0.size > 100 << 20 && $0.path.hasSuffix(".resS") }.map { base($0.path) })
+        var groups = [Set(all.map(\.path).filter { !big.contains(base($0)) && !converted.contains(base($0)) })]
+        for name in big.sorted() where !converted.contains(name) {
+            groups.append(Set(all.map(\.path).filter { base($0) == name }))
+        }
+        let more = data.appendingPathComponent(".more")
+        manager.createFile(atPath: data.appendingPathComponent(".consume").path, contents: nil)
+        for (i, group) in groups.enumerated() {
+            let part = groups.count > 1 ? " (parte \(i + 1) de \(groups.count))" : ""
+            downloadPart = part
+            try await depot.download(to: folder, want: { group.contains($0) }) { got, total in
+                await self.progress(got, total)
+            }
+            job = Job(active: true, percent: 100 * i / groups.count, status: "Convirtiendo el juego\(part)...")
+            onChange()
+            manager.createFile(atPath: more.path, contents: nil)
+            try await Converter.convert(from: data, to: output) { _, _ in }
+        }
+        try? manager.removeItem(at: more)
+        try await Converter.convert(from: data, to: output) { percent, text in
+            Task { @MainActor in SteamStore.shared.converting(percent, text) }
+        }
+        downloadPart = ""
+        try? manager.removeItem(at: folder)
+    }
+
     // Stick Fight: the game's data folder, not the Windows programs
     nonisolated static func wanted(_ path: String) -> Bool {
         path.hasPrefix("StickFight_Data/") && !path.hasPrefix("StickFight_Data/Plugins/")
@@ -357,7 +428,7 @@ final class SteamStore {
         guard job?.active != true else { return }
         let forest = game == "theforest"
         jobGame = game
-        guard let cm, loggedIn, forest ? ownsForest : owns else {
+        guard let cm, loggedIn, game == "raft" ? ownsRaft : forest ? ownsForest : owns else {
             job = Job(failed: true, status: "Primero iniciá sesión en Steam con una cuenta que tenga el juego.")
             onChange()
             return
@@ -368,6 +439,14 @@ final class SteamStore {
         download = Task {
             var step = "La descarga"
             do {
+                if game == "raft" {
+                    try await installInParts(SteamDepot(cm: cm, app: Self.raftApp, depot: 648801), game,
+                                             "Raft_Data", Self.wantedRaft)
+                    job = nil
+                    keepAwake(false)
+                    onChange()
+                    return
+                }
                 let depot = forest ? SteamDepot(cm: cm, app: Self.forestApp, depot: 242761)
                     : SteamDepot(cm: cm, app: stickFightApp, depot: stickFightDepot)
                 let folder = Self.downloadFolder(game)
@@ -410,7 +489,7 @@ final class SteamStore {
     private func progress(_ got: UInt64, _ total: UInt64) {
         let percent = total == 0 ? 0 : Int(got * 100 / total)
         if percent == job?.percent && job?.status.hasPrefix("Descargando") == true { return }
-        job = Job(active: true, percent: percent, status: "Descargando de Steam: \(got >> 20) de \(total >> 20) MB")
+        job = Job(active: true, percent: percent, status: "Descargando de Steam\(downloadPart): \(got >> 20) de \(total >> 20) MB")
         onChange()
     }
 
